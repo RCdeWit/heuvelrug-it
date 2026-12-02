@@ -176,7 +176,10 @@ services:
         echo "Starting notify_push daemon..."
         exec /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push /var/www/html/config/config.php
     healthcheck:
-      test: ["CMD", "sh", "-c", "wget -q --spider http://localhost:7867/metrics || exit 1"]
+      # notify_push has no unauthenticated endpoint that returns 200 on this
+      # port, so the check passes on any HTTP response (no -f). curl exits
+      # non-zero only when the daemon is not accepting connections.
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "--max-time", "5", "http://localhost:7867/"]
       interval: 30s
       timeout: 10s
       retries: 3
