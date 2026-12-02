@@ -46,14 +46,36 @@ trap 'if [ $? -ne 0 ]; then ping_failure; fi' EXIT
 mkdir -p "${BACKUP_DIR}"
 
 # ── Restic repository ─────────────────────────────────────────────────────────
+# restic exits with code 10 when the repository does not exist, and only that
+# code leads to `init`. Any other failure (object storage unreachable, wrong
+# password) says nothing about whether the repository exists, so the check is
+# retried and the run aborts if it keeps failing.
+REPO_CHECK_ATTEMPTS="${REPO_CHECK_ATTEMPTS:-3}"
+REPO_CHECK_RETRY_DELAY="${REPO_CHECK_RETRY_DELAY:-300}"
+
 log_step "Checking restic repository..."
-if ! restic -r "${RESTIC_REPO}" cat config &>/dev/null; then
-    log_step "Initializing restic repository..."
-    restic -r "${RESTIC_REPO}" init
-    log_ok "Repository initialized"
-else
-    log_ok "Repository ready"
-fi
+attempt=1
+while :; do
+    rc=0
+    restic -r "${RESTIC_REPO}" cat config >/dev/null || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        log_ok "Repository ready"
+        break
+    fi
+    if [ "$rc" -eq 10 ]; then
+        log_step "Repository does not exist — initializing..."
+        restic -r "${RESTIC_REPO}" init
+        log_ok "Repository initialized"
+        break
+    fi
+    if [ "$attempt" -ge "$REPO_CHECK_ATTEMPTS" ]; then
+        log_error "Repository check failed ${attempt} times (restic exit code ${rc}) — aborting"
+        exit 1
+    fi
+    log_warn "Repository check failed (restic exit code ${rc}), attempt ${attempt}/${REPO_CHECK_ATTEMPTS} — retrying in ${REPO_CHECK_RETRY_DELAY}s"
+    sleep "$REPO_CHECK_RETRY_DELAY"
+    attempt=$((attempt + 1))
+done
 
 # A run killed mid-way (container restart, host reboot) leaves its lock behind.
 # `backup` still works with a stale shared lock, but `forget --prune` needs an
